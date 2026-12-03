@@ -1,0 +1,231 @@
+package com.example.web
+
+import android.net.Uri
+import java.net.URLDecoder
+
+object WebConfig {
+  const val HOME_URL = "https://mada-match-arena.lovable.app"
+  const val HOME_HOST = "mada-match-arena.lovable.app"
+
+  sealed interface UrlResolution {
+    data class LoadInWebView(val url: String) : UrlResolution
+
+    data class OpenExternal(val uri: Uri) : UrlResolution
+
+    data object Ignore : UrlResolution
+  }
+
+  /**
+   * Removes the Android WebView marker ("; wv") and standalone "Version/x.x" token so Google OAuth
+   * treats the session as a standard modern mobile browser inside this app rather than blocking
+   * with 403 disallowed_useragent or forcing Chrome.
+   */
+  fun buildInAppUserAgent(defaultUserAgent: String): String {
+    if (defaultUserAgent.isBlank()) {
+      return "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+    return defaultUserAgent
+      .replace("; wv)", ")")
+      .replace("; wv;", ";")
+      .replace(Regex("\\sVersion/\\d+(\\.\\d+)*"), "")
+      .replace(Regex("\\s{2,}"), " ")
+      .trim()
+  }
+
+  /**
+   * Resolves all navigation inside the app's WebView whenever possible, including intent:// URLs
+   * that carry an HTTPS URL or browser_fallback_url (common in OAuth/social login flows).
+   */
+  fun resolveUrl(rawUrl: String?): UrlResolution {
+    if (rawUrl.isNullOrBlank()) return UrlResolution.Ignore
+    val trimmed = rawUrl.trim()
+    val lower = trimmed.lowercase()
+
+    if (
+      lower.startsWith("http://") ||
+        lower.startsWith("https://") ||
+        lower == "about:blank" ||
+        lower.startsWith("blob:") ||
+        lower.startsWith("data:")
+    ) {
+      return UrlResolution.LoadInWebView(trimmed)
+    }
+
+    if (lower.startsWith("intent://")) {
+      extractHttpsFromIntentUrl(trimmed)?.let { fallbackHttps ->
+        return UrlResolution.LoadInWebView(fallbackHttps)
+      }
+      return UrlResolution.Ignore
+    }
+
+    if (lower.startsWith("mailto:") || lower.startsWith("tel:") || lower.startsWith("sms:")) {
+      return UrlResolution.OpenExternal(Uri.parse(trimmed))
+    }
+
+    return UrlResolution.Ignore
+  }
+
+  fun extractHttpsFromIntentUrl(intentUrl: String): String? {
+    val hashIndex = intentUrl.indexOf("#Intent;")
+    val body = intentUrl.removePrefix("intent://")
+    val pathPart =
+      if (hashIndex >= 0) {
+        intentUrl.substring("intent://".length, hashIndex)
+      } else {
+        body
+      }
+    val paramsPart =
+      if (hashIndex >= 0) {
+        intentUrl.substring(hashIndex + "#Intent;".length)
+      } else {
+        ""
+      }
+
+    val tokens = paramsPart.split(';')
+    for (token in tokens) {
+      if (token.startsWith("S.browser_fallback_url=")) {
+        val encoded = token.removePrefix("S.browser_fallback_url=")
+        val decoded = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+        if (decoded.startsWith("https://") || decoded.startsWith("http://")) {
+          return decoded
+        }
+      }
+    }
+
+    val schemeToken = tokens.firstOrNull { it.startsWith("scheme=") }?.removePrefix("scheme=")
+    if (schemeToken == "https" || schemeToken == "http") {
+      return "$schemeToken://$pathPart"
+    }
+
+    return null
+  }
+
+  fun isGoogleAuthUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+    return host.contains("accounts.google.") ||
+      host.contains("apis.google.") ||
+      host.endsWith(".google.com") && url.contains("oauth", ignoreCase = true)
+  }
+
+  fun displayHost(url: String?): String {
+    if (url.isNullOrBlank()) return HOME_HOST
+    return runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: HOME_HOST
+  }
+
+  /**
+   * Injected CSS + DOM removal + MutationObserver to strip the bottom Lovable badge before the
+   * WebView is revealed and keep it removed across React SPA route changes or delayed hydration.
+   */
+  val LOVABLE_CLEANUP_SCRIPT: String =
+    """
+    (function() {
+      try {
+        var styleId = 'mada-lovable-hide-style';
+        if (!document.getElementById(styleId)) {
+          var style = document.createElement('style');
+          style.id = styleId;
+          style.textContent = [
+            '#lovable-badge',
+            '#lovable-badge-close',
+            '[id*="lovable-badge"]',
+            '[class*="lovable-badge"]',
+            '[data-lovable-badge]',
+            'a[href*="lovable.dev"]',
+            'a[href*="gptengineer.app"]',
+            'iframe[src*="lovable.dev"]'
+          ].join(', ') + ' { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; width: 0 !important; height: 0 !important; overflow: hidden !important; }';
+          (document.head || document.documentElement).appendChild(style);
+        }
+
+        function isLovableElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          var id = (el.id || '').toLowerCase();
+          var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+          var href = (el.getAttribute && (el.getAttribute('href') || '')).toLowerCase();
+          if (
+            id === 'lovable-badge' ||
+            id === 'lovable-badge-close' ||
+            id.indexOf('lovable-badge') !== -1 ||
+            cls.indexOf('lovable-badge') !== -1 ||
+            (el.hasAttribute && el.hasAttribute('data-lovable-badge')) ||
+            href.indexOf('lovable.dev') !== -1 ||
+            href.indexOf('gptengineer.app') !== -1
+          ) {
+            return true;
+          }
+          try {
+            var cs = window.getComputedStyle(el);
+            if (cs && (cs.position === 'fixed' || cs.position === 'sticky')) {
+              var rect = el.getBoundingClientRect();
+              var nearBottom = rect.bottom >= (window.innerHeight - 160) && rect.height > 0 && rect.height < 140;
+              if (nearBottom) {
+                var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+                var aria = (el.getAttribute('aria-label') || '').toLowerCase();
+                var hasLovableLink = !!(el.querySelector && el.querySelector('a[href*="lovable.dev"], a[href*="gptengineer.app"]'));
+                if (
+                  hasLovableLink ||
+                  txt.indexOf('edit with lovable') !== -1 ||
+                  txt.indexOf('made with lovable') !== -1 ||
+                  txt.indexOf('built with lovable') !== -1 ||
+                  txt === 'lovable' ||
+                  aria.indexOf('lovable') !== -1
+                ) {
+                  return true;
+                }
+              }
+            }
+          } catch (_) {}
+          return false;
+        }
+
+        function sweepRoot(root) {
+          if (!root || !root.querySelectorAll) return;
+          var directMatches = root.querySelectorAll(
+            '#lovable-badge, #lovable-badge-close, [id*="lovable-badge"], [class*="lovable-badge"], [data-lovable-badge], a[href*="lovable.dev"], a[href*="gptengineer.app"], iframe[src*="lovable.dev"]'
+          );
+          for (var i = 0; i < directMatches.length; i++) {
+            try { directMatches[i].remove(); } catch (_) {}
+          }
+          var all = root.querySelectorAll('a, div, aside, footer, button, span');
+          for (var j = 0; j < all.length; j++) {
+            var node = all[j];
+            if (isLovableElement(node)) {
+              try { node.remove(); } catch (_) {}
+            }
+            if (node.shadowRoot) {
+              sweepRoot(node.shadowRoot);
+            }
+          }
+        }
+
+        sweepRoot(document);
+
+        if (!window.__madaLovableObserverAttached && document.documentElement) {
+          window.__madaLovableObserverAttached = true;
+          var observer = new MutationObserver(function(mutations) {
+            for (var m = 0; m < mutations.length; m++) {
+              var added = mutations[m].addedNodes;
+              for (var k = 0; k < added.length; k++) {
+                var n = added[k];
+                if (n && n.nodeType === 1) {
+                  if (isLovableElement(n)) {
+                    try { n.remove(); } catch (_) {}
+                  } else {
+                    sweepRoot(n);
+                  }
+                }
+              }
+            }
+          });
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+        }
+        return 'cleaned';
+      } catch (e) {
+        return 'error:' + e;
+      }
+    })();
+    """
+      .trimIndent()
+}

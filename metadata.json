@@ -1,0 +1,6 @@
+{
+  "name": "Mada Match",
+  "description": "Navigateur dédié à Mada Match Arena avec animation casino et connexion Google intégrée.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

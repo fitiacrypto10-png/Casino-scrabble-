@@ -1,0 +1,125 @@
+name: Build & Release APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Numéro de version de la release (ex: 1.0.1)"
+        required: false
+        default: ""
+      release_notes:
+        description: "Notes de mise à jour"
+        required: false
+        default: "Nouvelle version de Mada Match."
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version and release mode
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            PUBLISH="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT_VER="${{ github.event.inputs.version }}"
+            if [ -n "$INPUT_VER" ]; then
+              VERSION="${INPUT_VER#v}"
+            else
+              VERSION="1.0.${{ github.run_number }}"
+            fi
+            TAG="v${VERSION}"
+            PUBLISH="true"
+          else
+            VERSION="1.0.${{ github.run_number }}"
+            TAG="v${VERSION}"
+            PUBLISH="false"
+          fi
+          VERSION_CODE=$(( ${{ github.run_number }} + 1 ))
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "publish_release=${PUBLISH}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare signing keystores
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "task=assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "apk_dir=app/build/outputs/apk/release" >> "$GITHUB_OUTPUT"
+          else
+            echo "task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_dir=app/build/outputs/apk/debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew ${{ steps.signing.outputs.task }} \
+            -PappVersionName="${{ steps.meta.outputs.version }}" \
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}"
+
+      - name: Package APK file
+        shell: bash
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find "${{ steps.signing.outputs.apk_dir }}" -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK found in ${{ steps.signing.outputs.apk_dir }}"
+            exit 1
+          fi
+          cp "$APK_PATH" "dist/mada-match-${{ steps.meta.outputs.tag }}.apk"
+
+      - name: Upload APK to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mada-match-${{ steps.meta.outputs.tag }}
+          path: dist/mada-match-${{ steps.meta.outputs.tag }}.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        if: steps.meta.outputs.publish_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Mada Match ${{ steps.meta.outputs.tag }}"
+          body: ${{ github.event.inputs.release_notes || 'Nouvelle mise à jour de Mada Match.' }}
+          files: dist/mada-match-${{ steps.meta.outputs.tag }}.apk

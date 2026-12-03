@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Mada Match</string>
+    <string name="arena_title">Mada Match Arena</string>
+    <string name="arena_domain">mada-match-arena.lovable.app</string>
+    <string name="loading_subtitle">Préparation de l’arène…</string>
+    <string name="loading_securing">Connexion sécurisée…</string>
+    <string name="loading_cleaning">Optimisation de l’affichage…</string>
+    <string name="google_auth_title">Connexion Google</string>
+    <string name="google_auth_subtitle">Authentification sécurisée dans l’application</string>
+    <string name="action_back">Précédent</string>
+    <string name="action_close">Fermer</string>
+    <string name="error_title">Connexion impossible</string>
+    <string name="error_subtitle">Vérifiez votre connexion Internet et réessayez de charger l’arène.</string>
+    <string name="action_retry">Réessayer</string>
+
+    <string name="action_later">Plus tard</string>
+    <string name="action_cancel">Annuler</string>
+
+    <string name="update_available_title">Mise à jour disponible</string>
+    <string name="update_available_version">Version %1$s disponible (actuelle : %2$s)</string>
+    <string name="update_available_default_notes">Une nouvelle version de Mada Match est prête sur GitHub.</string>
+    <string name="action_update_now">Mettre à jour</string>
+
+    <string name="update_downloading_title">Téléchargement en cours…</string>
+    <string name="update_downloading_progress">Téléchargement de la version %1$s (%2$d%%)</string>
+
+    <string name="update_permission_title">Autorisation requise</string>
+    <string name="update_permission_body">Pour installer automatiquement cette mise à jour, autorisez « Mada Match » à installer des applications provenant de sources inconnues dans les paramètres Android.</string>
+    <string name="action_authorize_install">Autoriser et installer</string>
+
+    <string name="update_error_title">Échec de la mise à jour</string>
+</resources>
