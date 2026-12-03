@@ -58,7 +58,7 @@ jobs:
           else
             VERSION="1.0.${{ github.run_number }}"
             TAG="v${VERSION}"
-            PUBLISH="false"
+            PUBLISH="true"
           fi
           VERSION_CODE=$(( ${{ github.run_number }} + 1 ))
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
