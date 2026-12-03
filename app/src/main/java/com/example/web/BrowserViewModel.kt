@@ -3,6 +3,7 @@ package com.example.web
 import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,7 @@ data class BrowserUiState(
   val introStage: IntroStage = IntroStage.ANIMATING,
   val minAnimationCompleted: Boolean = false,
   val pageReadyAndCleaned: Boolean = false,
+  val isRetryingConnection: Boolean = false,
   val hasLoadError: Boolean = false,
   val errorMessage: String? = null,
   val popupWebView: WebView? = null,
@@ -35,6 +37,9 @@ data class BrowserUiState(
   val popupTitle: String = "Connexion Google",
   val popupProgress: Int = 0,
   val popupCanGoBack: Boolean = false,
+  val popupIsRetrying: Boolean = false,
+  val popupHasError: Boolean = false,
+  val popupErrorMessage: String? = null,
 )
 
 class BrowserViewModel : ViewModel() {
@@ -42,6 +47,10 @@ class BrowserViewModel : ViewModel() {
   val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
   private var mainWebViewRef: WebView? = null
+  private var mainAutoRetryCount = 0
+  private var popupAutoRetryCount = 0
+  private var mainRetryJob: Job? = null
+  private var popupRetryJob: Job? = null
 
   init {
     startIntroTimers()
@@ -56,7 +65,8 @@ class BrowserViewModel : ViewModel() {
             state.pageReadyAndCleaned || state.hasLoadError -> IntroStage.READY
             else -> IntroStage.WAITING_FOR_SITE
           }
-        val shouldHideIntro = state.pageReadyAndCleaned || state.hasLoadError
+        val shouldHideIntro =
+          (state.pageReadyAndCleaned && !state.isRetryingConnection) || state.hasLoadError
         state.copy(
           minAnimationCompleted = true,
           introStage = updatedStage,
@@ -67,9 +77,9 @@ class BrowserViewModel : ViewModel() {
 
     // Safety fallback so a slow third-party script never traps the user indefinitely on the intro.
     viewModelScope.launch {
-      delay(9500L)
+      delay(11000L)
       _uiState.update { state ->
-        if (state.isIntroVisible) {
+        if (state.isIntroVisible && !state.isRetryingConnection) {
           state.copy(
             minAnimationCompleted = true,
             pageReadyAndCleaned = true,
@@ -118,6 +128,8 @@ class BrowserViewModel : ViewModel() {
   }
 
   fun onPageFinishedAndCleaned(url: String?, webView: WebView) {
+    mainRetryJob?.cancel()
+    mainAutoRetryCount = 0
     _uiState.update { state ->
       val nextStage =
         if (state.minAnimationCompleted) IntroStage.READY else IntroStage.CLEANING_BADGE
@@ -125,6 +137,9 @@ class BrowserViewModel : ViewModel() {
         currentUrl = url ?: state.currentUrl,
         isLoading = false,
         progress = 100,
+        isRetryingConnection = false,
+        hasLoadError = false,
+        errorMessage = null,
         canGoBack = webView.canGoBack(),
         canGoForward = webView.canGoForward(),
         pageReadyAndCleaned = true,
@@ -134,16 +149,60 @@ class BrowserViewModel : ViewModel() {
     }
   }
 
-  fun onMainFrameError(description: String?) {
+  fun onMainFrameFailure(
+    failedUrl: String?,
+    statusCode: Int? = null,
+    rawDescription: String? = null,
+  ) {
+    val targetUrl = failedUrl?.takeIf { it.startsWith("http") } ?: _uiState.value.currentUrl
+    if (mainAutoRetryCount < MAX_AUTO_RETRIES) {
+      mainAutoRetryCount++
+      val attempt = mainAutoRetryCount
+      _uiState.update {
+        it.copy(
+          isLoading = true,
+          isRetryingConnection = true,
+          hasLoadError = false,
+          errorMessage = null,
+          introStage = IntroStage.WAITING_FOR_SITE,
+        )
+      }
+      mainRetryJob?.cancel()
+      mainRetryJob =
+        viewModelScope.launch {
+          delay(1200L * attempt)
+          mainWebViewRef?.loadUrl(targetUrl)
+        }
+      return
+    }
+
     _uiState.update { state ->
       state.copy(
         isLoading = false,
+        isRetryingConnection = false,
         hasLoadError = true,
-        errorMessage = description,
+        errorMessage = WebConfig.formatFriendlyErrorMessage(rawDescription, statusCode),
         introStage = IntroStage.READY,
         isIntroVisible = false,
       )
     }
+  }
+
+  fun onRenderProcessCrashed() {
+    mainAutoRetryCount = 0
+    _uiState.update {
+      it.copy(
+        isLoading = true,
+        isRetryingConnection = true,
+        hasLoadError = false,
+      )
+    }
+    mainRetryJob?.cancel()
+    mainRetryJob =
+      viewModelScope.launch {
+        delay(600L)
+        mainWebViewRef?.loadUrl(_uiState.value.currentUrl.ifBlank { WebConfig.HOME_URL })
+      }
   }
 
   fun goBack() {
@@ -164,11 +223,38 @@ class BrowserViewModel : ViewModel() {
   }
 
   fun reload() {
-    _uiState.update { it.copy(hasLoadError = false, errorMessage = null, isLoading = true) }
-    mainWebViewRef?.reload()
+    mainRetryJob?.cancel()
+    mainAutoRetryCount = 0
+    _uiState.update {
+      it.copy(
+        hasLoadError = false,
+        isRetryingConnection = false,
+        errorMessage = null,
+        isLoading = true,
+      )
+    }
+    val target = _uiState.value.currentUrl.takeIf { it.startsWith("http") } ?: WebConfig.HOME_URL
+    mainWebViewRef?.loadUrl(target)
+  }
+
+  fun loadHome() {
+    mainRetryJob?.cancel()
+    mainAutoRetryCount = 0
+    _uiState.update {
+      it.copy(
+        currentUrl = WebConfig.HOME_URL,
+        hasLoadError = false,
+        isRetryingConnection = false,
+        errorMessage = null,
+        isLoading = true,
+      )
+    }
+    mainWebViewRef?.loadUrl(WebConfig.HOME_URL)
   }
 
   fun openPopup(popupWebView: WebView) {
+    popupRetryJob?.cancel()
+    popupAutoRetryCount = 0
     _uiState.update {
       it.copy(
         popupWebView = popupWebView,
@@ -176,6 +262,9 @@ class BrowserViewModel : ViewModel() {
         popupTitle = "Connexion Google",
         popupProgress = 10,
         popupCanGoBack = false,
+        popupIsRetrying = false,
+        popupHasError = false,
+        popupErrorMessage = null,
       )
     }
   }
@@ -196,7 +285,79 @@ class BrowserViewModel : ViewModel() {
     }
   }
 
+  fun onPopupLoadedSuccess(url: String?, canGoBack: Boolean) {
+    popupRetryJob?.cancel()
+    popupAutoRetryCount = 0
+    _uiState.update {
+      it.copy(
+        popupUrl = url ?: it.popupUrl,
+        popupProgress = 100,
+        popupCanGoBack = canGoBack,
+        popupIsRetrying = false,
+        popupHasError = false,
+        popupErrorMessage = null,
+      )
+    }
+  }
+
+  fun onPopupFailure(
+    failedUrl: String?,
+    statusCode: Int? = null,
+    rawDescription: String? = null,
+  ) {
+    val popup = _uiState.value.popupWebView ?: return
+    val targetUrl = failedUrl?.takeIf { it.startsWith("http") } ?: _uiState.value.popupUrl
+    if (popupAutoRetryCount < MAX_AUTO_RETRIES && targetUrl.startsWith("http")) {
+      popupAutoRetryCount++
+      val attempt = popupAutoRetryCount
+      _uiState.update {
+        it.copy(
+          popupIsRetrying = true,
+          popupHasError = false,
+          popupErrorMessage = null,
+        )
+      }
+      popupRetryJob?.cancel()
+      popupRetryJob =
+        viewModelScope.launch {
+          delay(1200L * attempt)
+          popup.loadUrl(targetUrl)
+        }
+      return
+    }
+
+    _uiState.update {
+      it.copy(
+        popupIsRetrying = false,
+        popupHasError = true,
+        popupErrorMessage = WebConfig.formatFriendlyErrorMessage(rawDescription, statusCode),
+      )
+    }
+  }
+
+  fun retryPopup() {
+    val popup = _uiState.value.popupWebView ?: return
+    popupRetryJob?.cancel()
+    popupAutoRetryCount = 0
+    _uiState.update {
+      it.copy(
+        popupIsRetrying = false,
+        popupHasError = false,
+        popupErrorMessage = null,
+        popupProgress = 10,
+      )
+    }
+    val target = _uiState.value.popupUrl
+    if (target.startsWith("http")) {
+      popup.loadUrl(target)
+    } else {
+      popup.reload()
+    }
+  }
+
   fun closePopup() {
+    popupRetryJob?.cancel()
+    popupAutoRetryCount = 0
     val popup = _uiState.value.popupWebView
     _uiState.update {
       it.copy(
@@ -204,6 +365,9 @@ class BrowserViewModel : ViewModel() {
         popupUrl = "",
         popupProgress = 0,
         popupCanGoBack = false,
+        popupIsRetrying = false,
+        popupHasError = false,
+        popupErrorMessage = null,
       )
     }
     popup?.apply {
@@ -213,8 +377,14 @@ class BrowserViewModel : ViewModel() {
   }
 
   override fun onCleared() {
+    mainRetryJob?.cancel()
+    popupRetryJob?.cancel()
     closePopup()
     mainWebViewRef = null
     super.onCleared()
+  }
+
+  companion object {
+    private const val MAX_AUTO_RETRIES = 2
   }
 }

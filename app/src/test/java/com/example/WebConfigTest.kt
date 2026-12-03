@@ -55,4 +55,17 @@ class WebConfigTest {
     assertTrue(WebConfig.LOVABLE_CLEANUP_SCRIPT.contains("MutationObserver"))
     assertTrue(WebConfig.LOVABLE_CLEANUP_SCRIPT.contains("lovable.dev"))
   }
+
+  @Test
+  fun `isProxyErrorPageText detects envoy upstream connect failure`() {
+    val envoyText =
+      "upstream connect error or disconnect/reset before headers. reset reason: local connection failure"
+    assertTrue(WebConfig.isProxyErrorPageText(envoyText))
+    assertTrue(WebConfig.isTransientHttpError(503))
+    assertFalse(WebConfig.isTransientHttpError(200))
+    assertFalse(WebConfig.isProxyErrorPageText("Bienvenue sur Mada Match Arena"))
+    assertTrue(
+      WebConfig.formatFriendlyErrorMessage(envoyText, 503).contains("serveur", ignoreCase = true)
+    )
+  }
 }

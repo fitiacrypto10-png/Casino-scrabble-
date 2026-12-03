@@ -8,10 +8,12 @@ import android.net.Uri
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -45,27 +47,57 @@ object CasinoWebViewFactory {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
           super.onPageStarted(view, url, favicon)
+          if (url == "about:blank") return
           viewModel.onPageStarted(url, view)
           injectLovableCleanup(view)
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
           super.onPageCommitVisible(view, url)
+          if (url == "about:blank") return
           injectLovableCleanup(view)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
           super.onPageFinished(view, url)
-          // Run immediate cleanup and a delayed post-hydration sweep before revealing the WebView.
-          view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
-            view.postDelayed(
-              {
-                view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
-                  CookieManager.getInstance().flush()
-                  viewModel.onPageFinishedAndCleaned(url, view)
-                }
-              },
-              350L,
+          if (url == "about:blank") return
+
+          // Check whether an upstream proxy/CDN returned raw error text (e.g. Envoy 503).
+          view.evaluateJavascript(WebConfig.PROXY_ERROR_DETECTION_SCRIPT) { result ->
+            val unquoted = result?.trim('"').orEmpty()
+            if (unquoted.startsWith("PROXY_ERROR:")) {
+              val detail = unquoted.removePrefix("PROXY_ERROR:")
+              view.loadUrl("about:blank")
+              viewModel.onMainFrameFailure(failedUrl = url, rawDescription = detail)
+            } else {
+              view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
+                view.postDelayed(
+                  {
+                    view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
+                      CookieManager.getInstance().flush()
+                      viewModel.onPageFinishedAndCleaned(url, view)
+                    }
+                  },
+                  350L,
+                )
+              }
+            }
+          }
+        }
+
+        override fun onReceivedHttpError(
+          view: WebView,
+          request: WebResourceRequest,
+          errorResponse: WebResourceResponse,
+        ) {
+          super.onReceivedHttpError(view, request, errorResponse)
+          if (request.isForMainFrame && WebConfig.isTransientHttpError(errorResponse.statusCode)) {
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            viewModel.onMainFrameFailure(
+              failedUrl = request.url?.toString(),
+              statusCode = errorResponse.statusCode,
+              rawDescription = errorResponse.reasonPhrase,
             )
           }
         }
@@ -76,9 +108,23 @@ object CasinoWebViewFactory {
           error: WebResourceError,
         ) {
           super.onReceivedError(view, request, error)
-          if (request.isForMainFrame) {
-            viewModel.onMainFrameError(error.description?.toString())
+          val url = request.url?.toString()
+          val desc = error.description?.toString()
+          if (request.isForMainFrame && !isBenignCancellation(url, desc)) {
+            view.loadUrl("about:blank")
+            viewModel.onMainFrameFailure(
+              failedUrl = url,
+              rawDescription = desc,
+            )
           }
+        }
+
+        override fun onRenderProcessGone(
+          view: WebView,
+          detail: RenderProcessGoneDetail,
+        ): Boolean {
+          viewModel.onRenderProcessCrashed()
+          return true
         }
       }
 
@@ -86,6 +132,7 @@ object CasinoWebViewFactory {
       object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
           super.onProgressChanged(view, newProgress)
+          if (view.url == "about:blank") return
           viewModel.onProgressChanged(newProgress, view)
           if (newProgress >= 45) {
             injectLovableCleanup(view)
@@ -94,6 +141,7 @@ object CasinoWebViewFactory {
 
         override fun onReceivedTitle(view: WebView, title: String?) {
           super.onReceivedTitle(view, title)
+          if (view.url == "about:blank") return
           viewModel.onPageTitleChanged(title)
         }
 
@@ -148,13 +196,64 @@ object CasinoWebViewFactory {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
           super.onPageStarted(view, url, favicon)
+          if (url == "about:blank") return
           viewModel.updatePopupState(url = url, canGoBack = view.canGoBack())
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
           super.onPageFinished(view, url)
-          CookieManager.getInstance().flush()
-          viewModel.updatePopupState(url = url, progress = 100, canGoBack = view.canGoBack())
+          if (url == "about:blank") return
+
+          view.evaluateJavascript(WebConfig.PROXY_ERROR_DETECTION_SCRIPT) { result ->
+            val unquoted = result?.trim('"').orEmpty()
+            if (unquoted.startsWith("PROXY_ERROR:")) {
+              val detail = unquoted.removePrefix("PROXY_ERROR:")
+              view.loadUrl("about:blank")
+              viewModel.onPopupFailure(failedUrl = url, rawDescription = detail)
+            } else {
+              CookieManager.getInstance().flush()
+              viewModel.onPopupLoadedSuccess(url = url, canGoBack = view.canGoBack())
+            }
+          }
+        }
+
+        override fun onReceivedHttpError(
+          view: WebView,
+          request: WebResourceRequest,
+          errorResponse: WebResourceResponse,
+        ) {
+          super.onReceivedHttpError(view, request, errorResponse)
+          if (request.isForMainFrame && WebConfig.isTransientHttpError(errorResponse.statusCode)) {
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            viewModel.onPopupFailure(
+              failedUrl = request.url?.toString(),
+              statusCode = errorResponse.statusCode,
+              rawDescription = errorResponse.reasonPhrase,
+            )
+          }
+        }
+
+        override fun onReceivedError(
+          view: WebView,
+          request: WebResourceRequest,
+          error: WebResourceError,
+        ) {
+          super.onReceivedError(view, request, error)
+          val url = request.url?.toString()
+          val desc = error.description?.toString()
+          if (request.isForMainFrame && !isBenignCancellation(url, desc)) {
+            view.loadUrl("about:blank")
+            viewModel.onPopupFailure(failedUrl = url, rawDescription = desc)
+          }
+        }
+
+        override fun onRenderProcessGone(
+          view: WebView,
+          detail: RenderProcessGoneDetail,
+        ): Boolean {
+          viewModel.retryPopup()
+          return true
         }
       }
 
@@ -162,11 +261,13 @@ object CasinoWebViewFactory {
       object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
           super.onProgressChanged(view, newProgress)
+          if (view.url == "about:blank") return
           viewModel.updatePopupState(progress = newProgress, canGoBack = view.canGoBack())
         }
 
         override fun onReceivedTitle(view: WebView, title: String?) {
           super.onReceivedTitle(view, title)
+          if (view.url == "about:blank") return
           viewModel.updatePopupState(title = title)
         }
 
@@ -215,6 +316,12 @@ object CasinoWebViewFactory {
 
   private fun injectLovableCleanup(webView: WebView) {
     webView.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT, null)
+  }
+
+  private fun isBenignCancellation(url: String?, description: String?): Boolean {
+    if (url.isNullOrBlank() || url == "about:blank") return true
+    val lower = description?.lowercase().orEmpty()
+    return lower.contains("err_aborted")
   }
 
   private fun handleUrlResolution(

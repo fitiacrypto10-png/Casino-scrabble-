@@ -106,13 +106,77 @@ object WebConfig {
     val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
     return host.contains("accounts.google.") ||
       host.contains("apis.google.") ||
-      host.endsWith(".google.com") && url.contains("oauth", ignoreCase = true)
+      (host.endsWith(".google.com") && url.contains("oauth", ignoreCase = true))
   }
 
   fun displayHost(url: String?): String {
     if (url.isNullOrBlank()) return HOME_HOST
     return runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: HOME_HOST
   }
+
+  fun isTransientHttpError(statusCode: Int): Boolean {
+    return statusCode in 500..599 || statusCode == 429
+  }
+
+  fun isProxyErrorPageText(pageText: String?): Boolean {
+    if (pageText.isNullOrBlank()) return false
+    val normalized = pageText.trim().lowercase()
+    if (normalized.length > 600) return false
+    return normalized.contains("upstream connect error") ||
+      normalized.contains("reset reason:") ||
+      normalized.contains("local connection failure") ||
+      normalized.contains("disconnect/reset before headers") ||
+      normalized.contains("502 bad gateway") ||
+      normalized.contains("503 service unavailable") ||
+      normalized.contains("504 gateway timeout") ||
+      normalized.contains("application failed to respond")
+  }
+
+  fun formatFriendlyErrorMessage(rawError: String?, statusCode: Int? = null): String {
+    val lower = rawError?.lowercase().orEmpty()
+    return when {
+      statusCode != null && statusCode >= 500 ->
+        "Le serveur du site est momentanément indisponible (erreur $statusCode). Réessayez dans un instant."
+      lower.contains("upstream connect error") ||
+        lower.contains("local connection failure") ||
+        lower.contains("reset reason") ->
+        "Le serveur du site met du temps à répondre. Appuyez sur Réessayer pour relancer la connexion."
+      lower.contains("err_internet_disconnected") || lower.contains("err_network_changed") ->
+        "Aucune connexion Internet détectée. Vérifiez votre Wi-Fi ou vos données mobiles."
+      lower.contains("err_name_not_resolved") ->
+        "Impossible de joindre l'adresse du serveur. Vérifiez votre connexion Internet."
+      lower.contains("timed_out") || lower.contains("timeout") ->
+        "Délai d'attente dépassé lors du chargement. Veuillez réessayer."
+      else ->
+        "Une erreur de connexion est survenue lors du chargement de la page."
+    }
+  }
+
+  val PROXY_ERROR_DETECTION_SCRIPT: String =
+    """
+    (function() {
+      try {
+        var text = (document.body ? (document.body.innerText || document.body.textContent || '') : '').trim();
+        var lower = text.toLowerCase();
+        if (lower.length > 0 && lower.length <= 600 && (
+          lower.indexOf('upstream connect error') !== -1 ||
+          lower.indexOf('reset reason:') !== -1 ||
+          lower.indexOf('local connection failure') !== -1 ||
+          lower.indexOf('disconnect/reset before headers') !== -1 ||
+          lower.indexOf('502 bad gateway') !== -1 ||
+          lower.indexOf('503 service unavailable') !== -1 ||
+          lower.indexOf('504 gateway timeout') !== -1 ||
+          lower.indexOf('application failed to respond') !== -1
+        )) {
+          return 'PROXY_ERROR:' + text.substring(0, 160);
+        }
+        return 'OK';
+      } catch (e) {
+        return 'OK';
+      }
+    })();
+    """
+      .trimIndent()
 
   /**
    * Injected CSS + DOM removal + MutationObserver to strip the bottom Lovable badge before the
