@@ -20,10 +20,11 @@ android {
     versionName =
       (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
+    val githubRepo = providers.environmentVariable("GITHUB_REPOSITORY").getOrElse("")
     buildConfigField(
       "String",
       "GITHUB_REPOSITORY",
-      "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"",
+      "\"$githubRepo\"",
     )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

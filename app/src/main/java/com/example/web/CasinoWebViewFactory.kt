@@ -293,7 +293,6 @@ object CasinoWebViewFactory {
     with(webView.settings) {
       javaScriptEnabled = true
       domStorageEnabled = true
-      databaseEnabled = true
       loadWithOverviewMode = true
       useWideViewPort = true
       javaScriptCanOpenWindowsAutomatically = true

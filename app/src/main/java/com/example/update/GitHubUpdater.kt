@@ -117,31 +117,110 @@ object GitHubUpdater {
     )
   }
 
+  fun extractTagFromRedirectUrl(locationOrUrl: String): String? {
+    val marker = "/releases/tag/"
+    val idx = locationOrUrl.indexOf(marker)
+    if (idx < 0) return null
+    val tag = locationOrUrl.substring(idx + marker.length).substringBefore('?').substringBefore('#').trim('/')
+    return tag.takeIf { it.isNotBlank() }
+  }
+
+  fun parseExpandedAssetsApkUrl(html: String): Pair<String, String>? {
+    val regex = Regex("""href=["'](/[^"']*?/releases/download/[^"']+?\.apk)["']""", RegexOption.IGNORE_CASE)
+    val match = regex.find(html) ?: return null
+    val relativePath = match.groupValues[1]
+    val fileName = relativePath.substringAfterLast('/')
+    return "https://github.com$relativePath" to fileName
+  }
+
   suspend fun fetchLatestRelease(repoSlug: String): GitHubRelease? =
     withContext(Dispatchers.IO) {
-      val url = URL("https://api.github.com/repos/$repoSlug/releases/latest")
-      val conn =
-        (url.openConnection() as HttpURLConnection).apply {
-          requestMethod = "GET"
-          connectTimeout = CONNECT_TIMEOUT_MS
-          readTimeout = READ_TIMEOUT_MS
-          setRequestProperty("Accept", "application/vnd.github+json")
-          setRequestProperty("User-Agent", "MadaMatch-Android-Updater")
-        }
+      val apiRelease = runCatching { fetchViaGitHubApi(repoSlug) }.getOrNull()
+      if (apiRelease != null) {
+        return@withContext apiRelease
+      }
+      // Fallback to github.com web redirect + expanded_assets (immune to api.github.com IP rate limits).
+      runCatching { fetchViaWebRedirect(repoSlug) }.getOrNull()
+    }
+
+  private fun fetchViaGitHubApi(repoSlug: String): GitHubRelease? {
+    val url = URL("https://api.github.com/repos/$repoSlug/releases/latest")
+    val conn =
+      (url.openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = CONNECT_TIMEOUT_MS
+        readTimeout = READ_TIMEOUT_MS
+        setRequestProperty("Accept", "application/vnd.github+json")
+        setRequestProperty("User-Agent", "MadaMatch-Android-Updater")
+      }
+    try {
+      val code = conn.responseCode
+      if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+        return null
+      }
+      if (code !in 200..299) {
+        throw IOException("GitHub API HTTP $code")
+      }
+      val body = conn.inputStream.bufferedReader().use { it.readText() }
+      return parseLatestReleaseJson(body)
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  private fun fetchViaWebRedirect(repoSlug: String): GitHubRelease? {
+    val latestUrl = URL("https://github.com/$repoSlug/releases/latest")
+    val conn =
+      (latestUrl.openConnection() as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        requestMethod = "GET"
+        connectTimeout = CONNECT_TIMEOUT_MS
+        readTimeout = READ_TIMEOUT_MS
+        setRequestProperty("User-Agent", "MadaMatch-Android-Updater")
+      }
+    val tag =
       try {
         val code = conn.responseCode
-        if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-          return@withContext null
+        val location = conn.getHeaderField("Location").orEmpty()
+        if (code in 300..399) {
+          extractTagFromRedirectUrl(location)
+        } else {
+          null
         }
-        if (code !in 200..299) {
-          throw IOException("GitHub API HTTP $code")
-        }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        parseLatestReleaseJson(body)
       } finally {
         conn.disconnect()
+      } ?: return null
+
+    val assetsUrl = URL("https://github.com/$repoSlug/releases/expanded_assets/$tag")
+    val assetsConn =
+      (assetsUrl.openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = CONNECT_TIMEOUT_MS
+        readTimeout = READ_TIMEOUT_MS
+        setRequestProperty("User-Agent", "MadaMatch-Android-Updater")
       }
-    }
+    val (apkUrl, apkName) =
+      try {
+        val code = assetsConn.responseCode
+        if (code in 200..299) {
+          val html = assetsConn.inputStream.bufferedReader().use { it.readText() }
+          parseExpandedAssetsApkUrl(html)
+        } else {
+          null
+        }
+      } finally {
+        assetsConn.disconnect()
+      } ?: ("https://github.com/$repoSlug/releases/download/$tag/mada-match-$tag.apk" to "mada-match-$tag.apk")
+
+    return GitHubRelease(
+      tagName = tag,
+      versionName = normalizeVersion(tag),
+      releaseNotes = "",
+      apkDownloadUrl = apkUrl,
+      apkFileName = apkName,
+      apkSizeBytes = 0L,
+    )
+  }
 
   suspend fun downloadApk(
     context: Context,

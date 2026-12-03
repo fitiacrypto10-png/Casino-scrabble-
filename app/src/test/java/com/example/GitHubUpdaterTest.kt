@@ -69,4 +69,29 @@ class GitHubUpdaterTest {
     assertEquals("Améliorations casino et stabilité.", release?.releaseNotes)
     assertEquals(10485760L, release?.apkSizeBytes)
   }
+
+  @Test
+  fun `fallback redirect and expanded_assets parsing extract tag and apk`() {
+    val tag =
+      GitHubUpdater.extractTagFromRedirectUrl(
+        "https://github.com/fitiacrypto10-png/Casino-scrabble-app/releases/tag/v1.0.2"
+      )
+    assertEquals("v1.0.2", tag)
+
+    val html =
+      """
+      <div>
+        <a href="/fitiacrypto10-png/Casino-scrabble-app/releases/download/v1.0.2/mada-match-v1.0.2.apk">
+          mada-match-v1.0.2.apk
+        </a>
+      </div>
+      """
+        .trimIndent()
+    val parsed = GitHubUpdater.parseExpandedAssetsApkUrl(html)
+    assertEquals(
+      "https://github.com/fitiacrypto10-png/Casino-scrabble-app/releases/download/v1.0.2/mada-match-v1.0.2.apk",
+      parsed?.first,
+    )
+    assertEquals("mada-match-v1.0.2.apk", parsed?.second)
+  }
 }

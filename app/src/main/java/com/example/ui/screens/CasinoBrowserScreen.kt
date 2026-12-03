@@ -116,7 +116,10 @@ fun CasinoBrowserScreen(
   DisposableEffect(lifecycleOwner, mainWebView) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_RESUME -> mainWebView.onResume()
+        Lifecycle.Event.ON_RESUME -> {
+          mainWebView.onResume()
+          updateViewModel.checkForUpdatesOnResume()
+        }
         Lifecycle.Event.ON_PAUSE -> {
           mainWebView.onPause()
           CookieManager.getInstance().flush()

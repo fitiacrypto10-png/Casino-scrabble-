@@ -45,6 +45,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
   private var downloadJob: Job? = null
+  private var lastCheckElapsedMs: Long = 0L
 
   init {
     val repoSlug = _uiState.value.repoSlug
@@ -53,9 +54,20 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun checkForUpdatesOnResume() {
+    val slug = _uiState.value.repoSlug
+    if (slug.isBlank()) return
+    if (_uiState.value.phase !is UpdatePhase.Idle) return
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastCheckElapsedMs >= 30_000L) {
+      checkForUpdates(slug)
+    }
+  }
+
   fun checkForUpdates(slugOverride: String? = null) {
     val slug = (slugOverride ?: _uiState.value.repoSlug).trim()
     if (slug.isBlank()) return
+    lastCheckElapsedMs = android.os.SystemClock.elapsedRealtime()
 
     viewModelScope.launch {
       _uiState.update { it.copy(phase = UpdatePhase.Checking) }
