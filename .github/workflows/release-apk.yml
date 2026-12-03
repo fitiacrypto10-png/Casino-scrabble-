@@ -21,6 +21,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -28,12 +32,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -52,20 +66,28 @@ jobs:
             VERSION="${INPUT_VER#v}"
             TAG="v${VERSION}"
           else
-            LATEST_TAG=$(curl -sSL -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-              | python3 -c "import sys, json; data = json.load(sys.stdin); print(data.get('tag_name', ''))" || true)
+            git fetch --tags --force || true
+            GIT_TAGS=$(git tag -l 'v*' || true)
+            REL_TAGS=$(gh release list --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)
 
-            BASE_VER="${LATEST_TAG#v}"
-            BASE_VER="${BASE_VER%%[-+]*}"
-            if [[ ! "$BASE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              BASE_VER="1.0.0"
-            fi
+            NEXT_VER=$(python3 - "$GIT_TAGS" "$REL_TAGS" << 'PY'
+          import re, sys
 
-            IFS='.' read -r MAJ MIN PAT <<< "$BASE_VER"
-            PAT=$((PAT + 1))
-            VERSION="${MAJ}.${MIN}.${PAT}"
+          raw_tags = (sys.argv[1] + "\n" + sys.argv[2]).splitlines()
+          best = (1, 0, 0)
+          for t in raw_tags:
+              t = t.strip().lstrip("vV")
+              t = re.split(r"[-+]", t)[0]
+              m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", t)
+              if m:
+                  ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                  if ver > best:
+                      best = ver
+
+          print(f"{best[0]}.{best[1]}.{best[2] + 1}")
+          PY
+            )
+            VERSION="${NEXT_VER}"
             TAG="v${VERSION}"
           fi
 
@@ -113,7 +135,8 @@ jobs:
           chmod +x ./gradlew
           ./gradlew ${{ steps.signing.outputs.task }} \
             -PappVersionName="${{ steps.meta.outputs.version }}" \
-            -PappVersionCode="${{ steps.meta.outputs.version_code }}"
+            -PappVersionCode="${{ steps.meta.outputs.version_code }}" \
+            --stacktrace
 
       - name: Package APK file
         shell: bash
@@ -134,9 +157,22 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release with APK
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Mada Match ${{ steps.meta.outputs.tag }}"
-          body: ${{ github.event.inputs.release_notes || format('Mise à jour Mada Match version {0} (build {1}).', steps.meta.outputs.version, steps.meta.outputs.version_code) }}
-          files: dist/mada-match-${{ steps.meta.outputs.tag }}.apk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          CODE="${{ steps.meta.outputs.version_code }}"
+          APK_FILE="dist/mada-match-${TAG}.apk"
+          NOTES="${INPUT_NOTES:-Mise à jour Mada Match version ${VER} (build ${CODE}).}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "Mada Match ${TAG}" \
+              --notes "$NOTES" \
+              --target "${{ github.sha }}"
+          fi
