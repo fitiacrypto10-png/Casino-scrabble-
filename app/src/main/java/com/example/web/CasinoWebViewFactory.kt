@@ -32,6 +32,8 @@ object CasinoWebViewFactory {
 
     webView.webViewClient =
       object : WebViewClient() {
+        private var erroredInCurrentLoad = false
+
         override fun shouldOverrideUrlLoading(
           view: WebView,
           request: WebResourceRequest,
@@ -48,24 +50,27 @@ object CasinoWebViewFactory {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
           super.onPageStarted(view, url, favicon)
           if (url == "about:blank") return
+          erroredInCurrentLoad = false
           viewModel.onPageStarted(url, view)
           injectLovableCleanup(view)
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
           super.onPageCommitVisible(view, url)
-          if (url == "about:blank") return
+          if (url == "about:blank" || erroredInCurrentLoad) return
           injectLovableCleanup(view)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
           super.onPageFinished(view, url)
-          if (url == "about:blank") return
+          if (url == "about:blank" || erroredInCurrentLoad) return
 
           // Check whether an upstream proxy/CDN returned raw error text (e.g. Envoy 503).
           view.evaluateJavascript(WebConfig.PROXY_ERROR_DETECTION_SCRIPT) { result ->
+            if (erroredInCurrentLoad) return@evaluateJavascript
             val unquoted = result?.trim('"').orEmpty()
             if (unquoted.startsWith("PROXY_ERROR:")) {
+              erroredInCurrentLoad = true
               val detail = unquoted.removePrefix("PROXY_ERROR:")
               view.loadUrl("about:blank")
               viewModel.onMainFrameFailure(failedUrl = url, rawDescription = detail)
@@ -73,7 +78,9 @@ object CasinoWebViewFactory {
               view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
                 view.postDelayed(
                   {
+                    if (erroredInCurrentLoad) return@postDelayed
                     view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
+                      if (erroredInCurrentLoad) return@evaluateJavascript
                       CookieManager.getInstance().flush()
                       viewModel.onPageFinishedAndCleaned(url, view)
                     }
@@ -92,6 +99,7 @@ object CasinoWebViewFactory {
         ) {
           super.onReceivedHttpError(view, request, errorResponse)
           if (request.isForMainFrame && WebConfig.isTransientHttpError(errorResponse.statusCode)) {
+            erroredInCurrentLoad = true
             view.stopLoading()
             view.loadUrl("about:blank")
             viewModel.onMainFrameFailure(
@@ -111,6 +119,7 @@ object CasinoWebViewFactory {
           val url = request.url?.toString()
           val desc = error.description?.toString()
           if (request.isForMainFrame && !isBenignCancellation(url, desc)) {
+            erroredInCurrentLoad = true
             view.loadUrl("about:blank")
             viewModel.onMainFrameFailure(
               failedUrl = url,
@@ -123,6 +132,7 @@ object CasinoWebViewFactory {
           view: WebView,
           detail: RenderProcessGoneDetail,
         ): Boolean {
+          erroredInCurrentLoad = true
           viewModel.onRenderProcessCrashed()
           return true
         }
@@ -181,6 +191,8 @@ object CasinoWebViewFactory {
 
     popup.webViewClient =
       object : WebViewClient() {
+        private var erroredInCurrentLoad = false
+
         override fun shouldOverrideUrlLoading(
           view: WebView,
           request: WebResourceRequest,
@@ -197,16 +209,19 @@ object CasinoWebViewFactory {
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
           super.onPageStarted(view, url, favicon)
           if (url == "about:blank") return
+          erroredInCurrentLoad = false
           viewModel.updatePopupState(url = url, canGoBack = view.canGoBack())
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
           super.onPageFinished(view, url)
-          if (url == "about:blank") return
+          if (url == "about:blank" || erroredInCurrentLoad) return
 
           view.evaluateJavascript(WebConfig.PROXY_ERROR_DETECTION_SCRIPT) { result ->
+            if (erroredInCurrentLoad) return@evaluateJavascript
             val unquoted = result?.trim('"').orEmpty()
             if (unquoted.startsWith("PROXY_ERROR:")) {
+              erroredInCurrentLoad = true
               val detail = unquoted.removePrefix("PROXY_ERROR:")
               view.loadUrl("about:blank")
               viewModel.onPopupFailure(failedUrl = url, rawDescription = detail)
@@ -224,6 +239,7 @@ object CasinoWebViewFactory {
         ) {
           super.onReceivedHttpError(view, request, errorResponse)
           if (request.isForMainFrame && WebConfig.isTransientHttpError(errorResponse.statusCode)) {
+            erroredInCurrentLoad = true
             view.stopLoading()
             view.loadUrl("about:blank")
             viewModel.onPopupFailure(
@@ -243,6 +259,7 @@ object CasinoWebViewFactory {
           val url = request.url?.toString()
           val desc = error.description?.toString()
           if (request.isForMainFrame && !isBenignCancellation(url, desc)) {
+            erroredInCurrentLoad = true
             view.loadUrl("about:blank")
             viewModel.onPopupFailure(failedUrl = url, rawDescription = desc)
           }
@@ -252,6 +269,7 @@ object CasinoWebViewFactory {
           view: WebView,
           detail: RenderProcessGoneDetail,
         ): Boolean {
+          erroredInCurrentLoad = true
           viewModel.retryPopup()
           return true
         }

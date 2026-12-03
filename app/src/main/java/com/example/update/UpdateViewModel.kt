@@ -108,6 +108,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         result.fold(
           onSuccess = { apkFile -> proceedWithInstall(release, apkFile) },
           onFailure = { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
             _uiState.update {
               it.copy(
                 phase =

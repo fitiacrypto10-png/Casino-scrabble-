@@ -86,7 +86,7 @@ fun CasinoBrowserScreen(
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
   val filePickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-      pendingFileCallback?.onReceiveValue(uris.toTypedArray())
+      pendingFileCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
       pendingFileCallback = null
     }
 

@@ -144,16 +144,28 @@ fun UpdateFlowDialogs(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            LinearProgressIndicator(
-              progress = { (phase.progress.coerceIn(0, 100)) / 100f },
-              modifier =
-                Modifier.fillMaxWidth()
-                  .height(6.dp)
-                  .clip(RoundedCornerShape(50))
-                  .background(CasinoSlate),
-              color = ChampagneGold,
-              trackColor = CasinoSlate,
-            )
+            if (phase.progress > 0) {
+              LinearProgressIndicator(
+                progress = { (phase.progress.coerceIn(0, 100)) / 100f },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(CasinoSlate),
+                color = ChampagneGold,
+                trackColor = CasinoSlate,
+              )
+            } else {
+              LinearProgressIndicator(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(CasinoSlate),
+                color = ChampagneGold,
+                trackColor = CasinoSlate,
+              )
+            }
             Text(
               text =
                 stringResource(

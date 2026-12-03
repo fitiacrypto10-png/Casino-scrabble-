@@ -129,7 +129,10 @@ object WebConfig {
       normalized.contains("502 bad gateway") ||
       normalized.contains("503 service unavailable") ||
       normalized.contains("504 gateway timeout") ||
-      normalized.contains("application failed to respond")
+      normalized.contains("application failed to respond") ||
+      normalized.contains("webpage not available") ||
+      normalized.contains("page web non disponible") ||
+      normalized.contains("net::err_")
   }
 
   fun formatFriendlyErrorMessage(rawError: String?, statusCode: Int? = null): String {
@@ -166,7 +169,10 @@ object WebConfig {
           lower.indexOf('502 bad gateway') !== -1 ||
           lower.indexOf('503 service unavailable') !== -1 ||
           lower.indexOf('504 gateway timeout') !== -1 ||
-          lower.indexOf('application failed to respond') !== -1
+          lower.indexOf('application failed to respond') !== -1 ||
+          lower.indexOf('webpage not available') !== -1 ||
+          lower.indexOf('page web non disponible') !== -1 ||
+          lower.indexOf('net::err_') !== -1
         )) {
           return 'PROXY_ERROR:' + text.substring(0, 160);
         }
