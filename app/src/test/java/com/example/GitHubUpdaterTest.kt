@@ -36,6 +36,8 @@ class GitHubUpdaterTest {
     assertTrue(GitHubUpdater.isNewerVersion("1.1.0", "1.0.9"))
     assertTrue(GitHubUpdater.isNewerVersion("v2.0.0", "1.9.9"))
     assertFalse(GitHubUpdater.isNewerVersion("v1.0.0", "1.0.0"))
+    assertFalse(GitHubUpdater.isNewerVersion("v1.0.1", "1.0.1"))
+    assertFalse(GitHubUpdater.isNewerVersion("v1.0.1+10001", "1.0.1"))
     assertFalse(GitHubUpdater.isNewerVersion("v0.9.9", "1.0.0"))
   }
 

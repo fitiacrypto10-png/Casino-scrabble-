@@ -2,6 +2,8 @@ package com.example.update
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -36,7 +38,10 @@ data class UpdateUiState(
 )
 
 class UpdateViewModel(application: Application) : AndroidViewModel(application) {
-  private val _uiState = MutableStateFlow(UpdateUiState())
+  private val installedVersionName: String = readInstalledVersionName(application)
+
+  private val _uiState =
+    MutableStateFlow(UpdateUiState(currentVersion = installedVersionName))
   val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
   private var downloadJob: Job? = null
@@ -58,7 +63,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
       if (
         release != null &&
-          GitHubUpdater.isNewerVersion(release.tagName, _uiState.value.currentVersion)
+          GitHubUpdater.isNewerVersion(release.tagName, installedVersionName)
       ) {
         _uiState.update { it.copy(phase = UpdatePhase.Available(release)) }
       } else {
@@ -68,6 +73,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun startUpdateDownload(release: GitHubRelease) {
+    if (!GitHubUpdater.isNewerVersion(release.tagName, installedVersionName)) {
+      _uiState.update { it.copy(phase = UpdatePhase.Idle) }
+      return
+    }
+
     downloadJob?.cancel()
     downloadJob =
       viewModelScope.launch {
@@ -112,7 +122,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   fun onUnknownSourcesPermissionResult() {
     val phase = _uiState.value.phase
     if (phase is UpdatePhase.NeedsUnknownSourcePermission) {
-      if (GitHubUpdater.canInstallUnknownApps(getApplication())) {
+      if (
+        GitHubUpdater.isNewerVersion(phase.release.tagName, installedVersionName) &&
+          GitHubUpdater.canInstallUnknownApps(getApplication())
+      ) {
         launchApkInstaller(phase.apkFile)
       }
     }
@@ -123,6 +136,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun proceedWithInstall(release: GitHubRelease, apkFile: File) {
+    if (!GitHubUpdater.isNewerVersion(release.tagName, installedVersionName)) {
+      _uiState.update { it.copy(phase = UpdatePhase.Idle) }
+      return
+    }
     val context = getApplication<Application>()
     if (GitHubUpdater.canInstallUnknownApps(context)) {
       launchApkInstaller(apkFile)
@@ -141,5 +158,22 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         pendingInstallIntent = intent,
       )
     }
+  }
+
+  private fun readInstalledVersionName(application: Application): String {
+    return runCatching {
+        val pkgInfo =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            application.packageManager.getPackageInfo(
+              application.packageName,
+              PackageManager.PackageInfoFlags.of(0),
+            )
+          } else {
+            @Suppress("DEPRECATION")
+            application.packageManager.getPackageInfo(application.packageName, 0)
+          }
+        pkgInfo.versionName?.takeIf { it.isNotBlank() }
+      }
+      .getOrNull() ?: BuildConfig.VERSION_NAME
   }
 }
