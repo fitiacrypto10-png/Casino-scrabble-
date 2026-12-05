@@ -148,6 +148,8 @@ jobs:
                 -keysize 2048 \
                 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
+              base64 -w 0 debug.keystore > debug.keystore.base64
+              echo "generated_keystore=true" >> "$GITHUB_OUTPUT"
             fi
           fi
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
@@ -158,6 +160,14 @@ jobs:
             echo "task=assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_dir=app/build/outputs/apk/debug" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Upload CI debug keystore backup
+        if: steps.signing.outputs.generated_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-debug-keystore-base64
+          path: debug.keystore.base64
+          retention-days: 90
 
       - name: Build APK
         env:

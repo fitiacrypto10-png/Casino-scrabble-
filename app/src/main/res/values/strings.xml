@@ -11,6 +11,8 @@
     <string name="action_home">Accueil</string>
     <string name="action_close">Fermer</string>
     <string name="reconnecting_message">Reconnexion au serveur en cours…</string>
+    <string name="refreshing_message">Actualisation…</string>
+    <string name="exit_press_again">Appuyez encore une fois pour quitter</string>
     <string name="error_title">Connexion impossible</string>
     <string name="error_subtitle">Vérifiez votre connexion Internet et réessayez de charger l’arène.</string>
     <string name="action_retry">Réessayer</string>

@@ -6,8 +6,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -18,17 +21,28 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.graphics.toColorInt
+import kotlin.math.abs
 
 object CasinoWebViewFactory {
 
-  @SuppressLint("SetJavaScriptEnabled")
+  @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
   fun createMainWebView(
     context: Context,
     viewModel: BrowserViewModel,
     onShowFileChooser: (ValueCallback<Array<Uri>>?) -> Unit,
+    onPullProgress: (Float) -> Unit,
+    onPullRefreshTriggered: () -> Unit,
   ): WebView {
     val webView = WebView(context)
     configureCommonSettings(webView)
+    webView.keepScreenOn = true
+
+    attachTopPullToRefreshGesture(
+      context = context,
+      webView = webView,
+      onPullProgress = onPullProgress,
+      onPullRefreshTriggered = onPullRefreshTriggered,
+    )
 
     webView.webViewClient =
       object : WebViewClient() {
@@ -177,6 +191,16 @@ object CasinoWebViewFactory {
           onShowFileChooser(filePathCallback)
           return true
         }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+          if (request == null) return
+          val resources = request.resources ?: emptyArray()
+          if (resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+          } else {
+            request.deny()
+          }
+        }
       }
 
     viewModel.attachMainWebView(webView)
@@ -184,10 +208,73 @@ object CasinoWebViewFactory {
     return webView
   }
 
+  /**
+   * Triggers a clean pull-to-refresh ONLY when the WebView is already at the very top and the user
+   * intentionally drags downward beyond a high threshold, avoiding accidental triggers during games.
+   */
+  @SuppressLint("ClickableViewAccessibility")
+  private fun attachTopPullToRefreshGesture(
+    context: Context,
+    webView: WebView,
+    onPullProgress: (Float) -> Unit,
+    onPullRefreshTriggered: () -> Unit,
+  ) {
+    val density = context.resources.displayMetrics.density
+    val triggerThresholdPx = 120f * density
+    val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    var tracking = false
+    var startX = 0f
+    var startY = 0f
+    var lastProgress = 0f
+
+    webView.setOnTouchListener { _, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          tracking = webView.scrollY == 0 && !webView.canScrollVertically(-1)
+          startX = event.x
+          startY = event.y
+          lastProgress = 0f
+          onPullProgress(0f)
+        }
+        MotionEvent.ACTION_MOVE -> {
+          if (tracking) {
+            if (webView.scrollY > 0 || webView.canScrollVertically(-1)) {
+              tracking = false
+              lastProgress = 0f
+              onPullProgress(0f)
+            } else {
+              val dx = abs(event.x - startX)
+              val dy = event.y - startY
+              if (dx > dy && dx > touchSlop) {
+                tracking = false
+                lastProgress = 0f
+                onPullProgress(0f)
+              } else if (dy > touchSlop * 2f) {
+                lastProgress = ((dy - touchSlop * 2f) / triggerThresholdPx).coerceIn(0f, 1f)
+                onPullProgress(lastProgress)
+              }
+            }
+          }
+        }
+        MotionEvent.ACTION_UP,
+        MotionEvent.ACTION_CANCEL -> {
+          if (tracking && event.actionMasked == MotionEvent.ACTION_UP && lastProgress >= 1f) {
+            onPullRefreshTriggered()
+          }
+          tracking = false
+          lastProgress = 0f
+          onPullProgress(0f)
+        }
+      }
+      false
+    }
+  }
+
   @SuppressLint("SetJavaScriptEnabled")
   private fun createPopupWebView(context: Context, viewModel: BrowserViewModel): WebView {
     val popup = WebView(context)
     configureCommonSettings(popup)
+    popup.keepScreenOn = true
 
     popup.webViewClient =
       object : WebViewClient() {
@@ -315,7 +402,7 @@ object CasinoWebViewFactory {
       useWideViewPort = true
       javaScriptCanOpenWindowsAutomatically = true
       setSupportMultipleWindows(true)
-      allowFileAccess = true
+      allowFileAccess = false
       allowContentAccess = true
       mediaPlaybackRequiresUserGesture = false
       mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE

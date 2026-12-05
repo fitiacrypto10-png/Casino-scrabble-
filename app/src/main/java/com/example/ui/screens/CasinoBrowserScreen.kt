@@ -1,11 +1,17 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -34,13 +41,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +82,9 @@ import com.example.update.GitHubUpdater
 import com.example.update.UpdateViewModel
 import com.example.web.BrowserViewModel
 import com.example.web.CasinoWebViewFactory
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun CasinoBrowserScreen(
@@ -82,6 +95,7 @@ fun CasinoBrowserScreen(
   val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
+  val scope = rememberCoroutineScope()
 
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
   val filePickerLauncher =
@@ -94,6 +108,10 @@ fun CasinoBrowserScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
       updateViewModel.onUnknownSourcesPermissionResult()
     }
+
+  var pullProgress by remember { mutableFloatStateOf(0f) }
+  var showExitHint by remember { mutableStateOf(false) }
+  var exitHintJob by remember { mutableStateOf<Job?>(null) }
 
   LaunchedEffect(updateState.pendingInstallIntent) {
     val installIntent = updateState.pendingInstallIntent ?: return@LaunchedEffect
@@ -109,6 +127,11 @@ fun CasinoBrowserScreen(
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = callback
         filePickerLauncher.launch("*/*")
+      },
+      onPullProgress = { progress -> pullProgress = progress },
+      onPullRefreshTriggered = {
+        pullProgress = 0f
+        browserViewModel.reload()
       },
     )
   }
@@ -130,14 +153,29 @@ fun CasinoBrowserScreen(
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
+      exitHintJob?.cancel()
       pendingFileCallback?.onReceiveValue(null)
       pendingFileCallback = null
       mainWebView.destroy()
     }
   }
 
-  BackHandler(enabled = uiState.popupWebView != null || uiState.canGoBack) {
-    browserViewModel.goBack()
+  BackHandler(enabled = !uiState.isIntroVisible) {
+    if (uiState.popupWebView != null || uiState.canGoBack) {
+      browserViewModel.goBack()
+    } else if (showExitHint) {
+      exitHintJob?.cancel()
+      showExitHint = false
+      (context as? Activity)?.finish()
+    } else {
+      showExitHint = true
+      exitHintJob?.cancel()
+      exitHintJob =
+        scope.launch {
+          delay(2200L)
+          showExitHint = false
+        }
+    }
   }
 
   Box(modifier = Modifier.fillMaxSize().background(ObsidianVoid)) {
@@ -164,6 +202,63 @@ fun CasinoBrowserScreen(
           errorDetail = uiState.errorMessage,
           onRetry = browserViewModel::reload,
           onHome = browserViewModel::loadHome,
+        )
+      }
+
+      AnimatedVisibility(
+        visible = pullProgress > 0.15f && !uiState.isIntroVisible,
+        enter = fadeIn() + slideInVertically { -it },
+        exit = fadeOut() + slideOutVertically { -it },
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = VelvetNight.copy(alpha = 0.95f),
+          tonalElevation = 6.dp,
+          modifier = Modifier.border(1.dp, GoldOutline, CircleShape),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Refresh,
+              contentDescription = null,
+              tint = ChampagneGold,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.refreshing_message),
+              style = MaterialTheme.typography.labelMedium,
+              color = WarmIvory,
+            )
+          }
+        }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = showExitHint && !uiState.isIntroVisible,
+      enter = fadeIn() + slideInVertically { it },
+      exit = fadeOut() + slideOutVertically { it },
+      modifier =
+        Modifier.align(Alignment.BottomCenter)
+          .navigationBarsPadding()
+          .padding(bottom = 20.dp)
+          .testTag("exit_hint_pill"),
+    ) {
+      Surface(
+        shape = CircleShape,
+        color = VelvetNight.copy(alpha = 0.96f),
+        tonalElevation = 8.dp,
+        modifier = Modifier.border(1.dp, GoldOutline, CircleShape),
+      ) {
+        Text(
+          text = stringResource(R.string.exit_press_again),
+          style = MaterialTheme.typography.labelMedium,
+          color = WarmIvory,
+          modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
         )
       }
     }

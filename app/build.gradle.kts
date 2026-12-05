@@ -16,9 +16,9 @@ android {
     applicationId = "com.aistudio.madamatch.kqzrmp"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10003
+    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10005
     versionName =
-      (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.3"
+      (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.5"
 
     val githubRepo = providers.environmentVariable("GITHUB_REPOSITORY").getOrElse("")
     buildConfigField(
