@@ -236,7 +236,7 @@ fun CasinoIntroOverlay(
           }
 
           Image(
-            painter = painterResource(id = R.drawable.mada_match_icon_1796302090260),
+            painter = painterResource(id = R.drawable.kianja_vintana_icon),
             contentDescription = stringResource(R.string.arena_title),
             contentScale = ContentScale.Crop,
             modifier =
