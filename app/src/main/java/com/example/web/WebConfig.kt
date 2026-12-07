@@ -109,6 +109,21 @@ object WebConfig {
       (host.endsWith(".google.com") && url.contains("oauth", ignoreCase = true))
   }
 
+  fun isArenaUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+    return host == HOME_HOST || host.endsWith(".lovable.app")
+  }
+
+  fun isCriticalAssetUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    if (host != HOME_HOST && !host.endsWith(".lovable.app")) return false
+    val path = uri.path?.lowercase().orEmpty()
+    return path.endsWith(".css") || path.endsWith(".js") || path.endsWith(".mjs")
+  }
+
   fun displayHost(url: String?): String {
     if (url.isNullOrBlank()) return HOME_HOST
     return runCatching { Uri.parse(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: HOME_HOST
@@ -138,6 +153,8 @@ object WebConfig {
   fun formatFriendlyErrorMessage(rawError: String?, statusCode: Int? = null): String {
     val lower = rawError?.lowercase().orEmpty()
     return when {
+      lower.contains("missing_css") || lower.contains("critical_asset") ->
+        "L'affichage complet de la page n'a pas pu se charger (connexion lente ou cache expiré). Appuyez sur Réessayer."
       statusCode != null && statusCode >= 500 ->
         "Le serveur du site est momentanément indisponible (erreur $statusCode). Réessayez dans un instant."
       lower.contains("upstream connect error") ||
@@ -179,6 +196,92 @@ object WebConfig {
         return 'OK';
       } catch (e) {
         return 'OK';
+      }
+    })();
+    """
+      .trimIndent()
+
+  /**
+   * Detects when external CSS stylesheets failed to load or returned an HTML fallback (leaving
+   * raw black-on-black text and default blue underlined links as in slow/stale SPA loads).
+   */
+  val STYLESHEET_HEALTH_SCRIPT: String =
+    """
+    (function() {
+      try {
+        var links = document.querySelectorAll('link[rel~="stylesheet"]');
+        if (links.length > 0) {
+          var loadedLinks = 0;
+          for (var i = 0; i < links.length; i++) {
+            var s = links[i].sheet;
+            if (s) {
+              try {
+                if (s.cssRules && s.cssRules.length > 0) loadedLinks++;
+              } catch (e) {
+                loadedLinks++;
+              }
+            }
+          }
+          if (loadedLinks === 0) {
+            return 'MISSING_CSS:unloaded_links';
+          }
+        }
+        var firstLink = document.querySelector('a[href]');
+        if (firstLink && document.body) {
+          var aStyle = window.getComputedStyle(firstLink);
+          var bStyle = window.getComputedStyle(document.body);
+          var defaultBlueLink =
+            (aStyle.color === 'rgb(0, 0, 238)' || aStyle.color === 'rgb(85, 26, 139)') &&
+            (aStyle.textDecorationLine || '').indexOf('underline') !== -1;
+          var transparentBody =
+            bStyle.backgroundColor === 'rgba(0, 0, 0, 0)' || bStyle.backgroundColor === 'transparent';
+          if (defaultBlueLink && transparentBody && links.length > 0) {
+            return 'MISSING_CSS:unstyled_dom';
+          }
+        }
+        return 'OK';
+      } catch (e) {
+        return 'OK';
+      }
+    })();
+    """
+      .trimIndent()
+
+  /**
+   * Ensures responsive viewport framing across all phone widths/notches and prevents horizontal
+   * overflow, font-scale distortion, and double-tap zoom during gameplay.
+   */
+  val RESPONSIVE_ADAPTATION_SCRIPT: String =
+    """
+    (function() {
+      try {
+        var head = document.head || document.documentElement;
+        if (!head) return 'no-head';
+        var viewportContent = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+        var meta = document.querySelector('meta[name="viewport"]');
+        if (!meta) {
+          meta = document.createElement('meta');
+          meta.name = 'viewport';
+          head.appendChild(meta);
+        }
+        if (meta.getAttribute('content') !== viewportContent) {
+          meta.setAttribute('content', viewportContent);
+        }
+        var styleId = 'mada-responsive-style';
+        if (!document.getElementById(styleId)) {
+          var style = document.createElement('style');
+          style.id = styleId;
+          style.textContent = [
+            'html, body { max-width: 100vw !important; overflow-x: hidden !important; -webkit-text-size-adjust: 100% !important; overscroll-behavior-y: contain; }',
+            '* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }',
+            'button, a, [role="button"], input, select { touch-action: manipulation; }',
+            'img, svg, canvas, video { max-width: 100%; }'
+          ].join(' ');
+          head.appendChild(style);
+        }
+        return 'adapted';
+      } catch (e) {
+        return 'error:' + e;
       }
     })();
     """

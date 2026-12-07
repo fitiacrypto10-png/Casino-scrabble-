@@ -75,19 +75,38 @@ class BrowserViewModel : ViewModel() {
       }
     }
 
-    // Safety fallback so a slow third-party script never traps the user indefinitely on the intro.
+    // Safety fallback so a slow third-party script never traps the user indefinitely once rendered,
+    // while avoiding revealing an unstyled/incomplete page on slow mobile networks.
     viewModelScope.launch {
-      delay(11000L)
-      _uiState.update { state ->
-        if (state.isIntroVisible && !state.isRetryingConnection) {
-          state.copy(
-            minAnimationCompleted = true,
-            pageReadyAndCleaned = true,
-            introStage = IntroStage.READY,
-            isIntroVisible = false,
-          )
+      delay(12000L)
+      val current = _uiState.value
+      if (current.isIntroVisible && !current.isRetryingConnection && !current.hasLoadError) {
+        if (current.pageReadyAndCleaned || current.progress >= 90) {
+          _uiState.update { state ->
+            state.copy(
+              minAnimationCompleted = true,
+              pageReadyAndCleaned = true,
+              introStage = IntroStage.READY,
+              isIntroVisible = false,
+            )
+          }
         } else {
-          state
+          delay(6000L)
+          val latest = _uiState.value
+          if (latest.isIntroVisible && !latest.isRetryingConnection && !latest.hasLoadError) {
+            if (latest.pageReadyAndCleaned || latest.progress >= 90) {
+              _uiState.update {
+                it.copy(
+                  minAnimationCompleted = true,
+                  pageReadyAndCleaned = true,
+                  introStage = IntroStage.READY,
+                  isIntroVisible = false,
+                )
+              }
+            } else {
+              onMainFrameFailure(failedUrl = latest.currentUrl, rawDescription = "timeout")
+            }
+          }
         }
       }
     }
@@ -223,6 +242,7 @@ class BrowserViewModel : ViewModel() {
   }
 
   fun reload() {
+    val wasError = _uiState.value.hasLoadError
     mainRetryJob?.cancel()
     mainAutoRetryCount = 0
     _uiState.update {
@@ -234,6 +254,9 @@ class BrowserViewModel : ViewModel() {
       )
     }
     val target = _uiState.value.currentUrl.takeIf { it.startsWith("http") } ?: WebConfig.HOME_URL
+    if (wasError) {
+      mainWebViewRef?.clearCache(true)
+    }
     mainWebViewRef?.loadUrl(target)
   }
 
