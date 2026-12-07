@@ -68,23 +68,4 @@ class WebConfigTest {
       WebConfig.formatFriendlyErrorMessage(envoyText, 503).contains("serveur", ignoreCase = true)
     )
   }
-
-  @Test
-  fun `critical asset and responsive scripts target arena domain safely`() {
-    assertTrue(WebConfig.isArenaUrl("https://mada-match-arena.lovable.app/play"))
-    assertFalse(WebConfig.isArenaUrl("https://accounts.google.com/signin"))
-
-    assertTrue(
-      WebConfig.isCriticalAssetUrl("https://mada-match-arena.lovable.app/assets/index-123.css?v=1")
-    )
-    assertTrue(
-      WebConfig.isCriticalAssetUrl("https://mada-match-arena.lovable.app/assets/app-abc.js")
-    )
-    assertFalse(WebConfig.isCriticalAssetUrl("https://mada-match-arena.lovable.app/avatar.png"))
-    assertFalse(WebConfig.isCriticalAssetUrl("https://cdn.example.com/other.css"))
-
-    assertTrue(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT.contains("convertOklchCss"))
-    assertTrue(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT.contains("unwrapAtLayers"))
-    assertTrue(WebConfig.RESPONSIVE_ADAPTATION_SCRIPT.contains("viewport-fit=cover"))
-  }
 }

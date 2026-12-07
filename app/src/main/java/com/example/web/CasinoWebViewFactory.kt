@@ -66,13 +66,13 @@ object CasinoWebViewFactory {
           if (url == "about:blank") return
           erroredInCurrentLoad = false
           viewModel.onPageStarted(url, view)
-          injectArenaEnhancements(view, url)
+          injectLovableCleanup(view)
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
           super.onPageCommitVisible(view, url)
           if (url == "about:blank" || erroredInCurrentLoad) return
-          injectArenaEnhancements(view, url)
+          injectLovableCleanup(view)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -88,10 +88,21 @@ object CasinoWebViewFactory {
               val detail = unquoted.removePrefix("PROXY_ERROR:")
               view.loadUrl("about:blank")
               viewModel.onMainFrameFailure(failedUrl = url, rawDescription = detail)
-              return@evaluateJavascript
+            } else {
+              view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
+                view.postDelayed(
+                  {
+                    if (erroredInCurrentLoad) return@postDelayed
+                    view.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT) {
+                      if (erroredInCurrentLoad) return@evaluateJavascript
+                      CookieManager.getInstance().flush()
+                      viewModel.onPageFinishedAndCleaned(url, view)
+                    }
+                  },
+                  350L,
+                )
+              }
             }
-
-            finalizeHealthyPage(view, url, viewModel)
           }
         }
 
@@ -139,23 +150,6 @@ object CasinoWebViewFactory {
           viewModel.onRenderProcessCrashed()
           return true
         }
-
-        private fun finalizeHealthyPage(
-          view: WebView,
-          url: String?,
-          vm: BrowserViewModel,
-        ) {
-          injectArenaEnhancements(view, url)
-          view.postDelayed(
-            {
-              if (erroredInCurrentLoad) return@postDelayed
-              injectArenaEnhancements(view, url)
-              CookieManager.getInstance().flush()
-              vm.onPageFinishedAndCleaned(url, view)
-            },
-            350L,
-          )
-        }
       }
 
     webView.webChromeClient =
@@ -165,7 +159,7 @@ object CasinoWebViewFactory {
           if (view.url == "about:blank") return
           viewModel.onProgressChanged(newProgress, view)
           if (newProgress >= 45) {
-            injectArenaEnhancements(view, view.url)
+            injectLovableCleanup(view)
           }
         }
 
@@ -209,11 +203,6 @@ object CasinoWebViewFactory {
         }
       }
 
-    with(webView.settings) {
-      setSupportZoom(false)
-      builtInZoomControls = false
-      displayZoomControls = false
-    }
     viewModel.attachMainWebView(webView)
     webView.loadUrl(WebConfig.HOME_URL)
     return webView
@@ -405,16 +394,12 @@ object CasinoWebViewFactory {
         ViewGroup.LayoutParams.MATCH_PARENT,
       )
     webView.setBackgroundColor("#0A0C12".toColorInt())
-    webView.overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
 
     with(webView.settings) {
       javaScriptEnabled = true
       domStorageEnabled = true
       loadWithOverviewMode = true
       useWideViewPort = true
-      layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
-      textZoom = 100
-      cacheMode = WebSettings.LOAD_DEFAULT
       javaScriptCanOpenWindowsAutomatically = true
       setSupportMultipleWindows(true)
       allowFileAccess = false
@@ -433,11 +418,7 @@ object CasinoWebViewFactory {
     }
   }
 
-  private fun injectArenaEnhancements(webView: WebView, url: String?) {
-    if (WebConfig.isArenaUrl(url)) {
-      webView.evaluateJavascript(WebConfig.RESPONSIVE_ADAPTATION_SCRIPT, null)
-      webView.evaluateJavascript(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT, null)
-    }
+  private fun injectLovableCleanup(webView: WebView) {
     webView.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT, null)
   }
 

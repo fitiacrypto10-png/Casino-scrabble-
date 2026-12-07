@@ -77,9 +77,9 @@ class BrowserViewModel : ViewModel() {
 
     // Safety fallback so a slow third-party script never traps the user indefinitely on the intro.
     viewModelScope.launch {
-      delay(12000L)
+      delay(11000L)
       _uiState.update { state ->
-        if (state.isIntroVisible && !state.isRetryingConnection && !state.hasLoadError) {
+        if (state.isIntroVisible && !state.isRetryingConnection) {
           state.copy(
             minAnimationCompleted = true,
             pageReadyAndCleaned = true,
@@ -223,7 +223,6 @@ class BrowserViewModel : ViewModel() {
   }
 
   fun reload() {
-    val wasError = _uiState.value.hasLoadError
     mainRetryJob?.cancel()
     mainAutoRetryCount = 0
     _uiState.update {
@@ -235,9 +234,6 @@ class BrowserViewModel : ViewModel() {
       )
     }
     val target = _uiState.value.currentUrl.takeIf { it.startsWith("http") } ?: WebConfig.HOME_URL
-    if (wasError) {
-      mainWebViewRef?.clearCache(true)
-    }
     mainWebViewRef?.loadUrl(target)
   }
 
