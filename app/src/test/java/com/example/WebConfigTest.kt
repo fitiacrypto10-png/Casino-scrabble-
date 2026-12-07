@@ -83,11 +83,8 @@ class WebConfigTest {
     assertFalse(WebConfig.isCriticalAssetUrl("https://mada-match-arena.lovable.app/avatar.png"))
     assertFalse(WebConfig.isCriticalAssetUrl("https://cdn.example.com/other.css"))
 
-    assertTrue(WebConfig.STYLESHEET_HEALTH_SCRIPT.contains("MISSING_CSS:"))
+    assertTrue(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT.contains("convertOklchCss"))
+    assertTrue(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT.contains("unwrapAtLayers"))
     assertTrue(WebConfig.RESPONSIVE_ADAPTATION_SCRIPT.contains("viewport-fit=cover"))
-    assertTrue(
-      WebConfig.formatFriendlyErrorMessage("MISSING_CSS:unloaded_links")
-        .contains("affichage", ignoreCase = true)
-    )
   }
 }

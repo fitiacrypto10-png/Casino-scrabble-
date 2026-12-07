@@ -153,8 +153,6 @@ object WebConfig {
   fun formatFriendlyErrorMessage(rawError: String?, statusCode: Int? = null): String {
     val lower = rawError?.lowercase().orEmpty()
     return when {
-      lower.contains("missing_css") || lower.contains("critical_asset") ->
-        "L'affichage complet de la page n'a pas pu se charger (connexion lente ou cache expiré). Appuyez sur Réessayer."
       statusCode != null && statusCode >= 500 ->
         "Le serveur du site est momentanément indisponible (erreur $statusCode). Réessayez dans un instant."
       lower.contains("upstream connect error") ||
@@ -202,46 +200,132 @@ object WebConfig {
       .trimIndent()
 
   /**
-   * Detects when external CSS stylesheets failed to load or returned an HTML fallback (leaving
-   * raw black-on-black text and default blue underlined links as in slow/stale SPA loads).
+   * Retries any stylesheet link that failed to download and polyfills oklch() colors / @layer
+   * blocks on older Android System WebView versions so Tailwind v4 pages render with full colors.
    */
-  val STYLESHEET_HEALTH_SCRIPT: String =
+  val CSS_COMPAT_POLYFILL_SCRIPT: String =
     """
     (function() {
       try {
         var links = document.querySelectorAll('link[rel~="stylesheet"]');
-        if (links.length > 0) {
-          var loadedLinks = 0;
-          for (var i = 0; i < links.length; i++) {
-            var s = links[i].sheet;
-            if (s) {
-              try {
-                if (s.cssRules && s.cssRules.length > 0) loadedLinks++;
-              } catch (e) {
-                loadedLinks++;
+        for (var i = 0; i < links.length; i++) {
+          var lk = links[i];
+          if (!lk.sheet && lk.href && !lk.dataset.madaRetried) {
+            lk.dataset.madaRetried = '1';
+            var clone = document.createElement('link');
+            clone.rel = 'stylesheet';
+            var sep = lk.href.indexOf('?') === -1 ? '?' : '&';
+            clone.href = lk.href + sep + '_r=' + Date.now();
+            if (lk.crossOrigin) clone.crossOrigin = lk.crossOrigin;
+            if (lk.parentNode) lk.parentNode.insertBefore(clone, lk.nextSibling);
+          }
+        }
+
+        var supportsOklch = !!(window.CSS && CSS.supports && CSS.supports('color', 'oklch(0.5 0.1 180)'));
+        var supportsLayer = typeof window.CSSLayerBlockRule !== 'undefined';
+        if (supportsOklch && supportsLayer) {
+          return 'native-ok';
+        }
+
+        function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+        function toSrgbByte(x) {
+          var g = x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(Math.max(0, x), 1 / 2.4) - 0.055;
+          return Math.round(clamp01(g) * 255);
+        }
+        function convertOklchCss(cssText) {
+          return cssText.replace(/oklch\(\s*([^\s,)]+)\s+([^\s,)]+)\s+([^\s,/)]+)(?:\s*\/\s*([^)]+))?\s*\)/gi,
+            function(full, rawL, rawC, rawH, rawA) {
+              if (rawL.indexOf('var(') !== -1 || rawC.indexOf('var(') !== -1 || rawH.indexOf('var(') !== -1 || rawL === 'from') {
+                return full;
               }
+              var L = rawL.indexOf('%') !== -1 ? parseFloat(rawL) / 100 : parseFloat(rawL);
+              var C = rawC.indexOf('%') !== -1 ? (parseFloat(rawC) * 0.4) / 100 : parseFloat(rawC);
+              var H = parseFloat(rawH);
+              if (rawH.indexOf('rad') !== -1) H = (H * 180) / Math.PI;
+              else if (rawH.indexOf('turn') !== -1) H = H * 360;
+              if (isNaN(L) || isNaN(C) || isNaN(H)) return full;
+              var hRad = (H * Math.PI) / 180;
+              var a = C * Math.cos(hRad);
+              var b = C * Math.sin(hRad);
+              var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+              var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+              var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+              var l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+              var r = toSrgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+              var g = toSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+              var bl = toSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+              if (rawA) {
+                var al = rawA.indexOf('%') !== -1 ? parseFloat(rawA) / 100 : parseFloat(rawA);
+                if (!isNaN(al)) return 'rgba(' + r + ',' + g + ',' + bl + ',' + clamp01(al) + ')';
+              }
+              return 'rgb(' + r + ',' + g + ',' + bl + ')';
+            });
+        }
+        function unwrapAtLayers(cssText) {
+          var out = cssText.replace(/@layer\s+[^;{}]+;/g, '');
+          var result = '';
+          var idx = 0;
+          while (idx < out.length) {
+            var pos = out.indexOf('@layer', idx);
+            if (pos === -1) { result += out.slice(idx); break; }
+            result += out.slice(idx, pos);
+            var brace = out.indexOf('{', pos);
+            if (brace === -1) { result += out.slice(pos); break; }
+            var depth = 1, cur = brace + 1;
+            while (cur < out.length && depth > 0) {
+              if (out[cur] === '{') depth++;
+              else if (out[cur] === '}') depth--;
+              cur++;
             }
+            result += out.slice(brace + 1, cur - 1);
+            idx = cur;
           }
-          if (loadedLinks === 0) {
-            return 'MISSING_CSS:unloaded_links';
+          return result;
+        }
+        function patchCssText(txt) {
+          var patched = txt;
+          if (!supportsLayer) patched = unwrapAtLayers(patched);
+          if (!supportsOklch) patched = convertOklchCss(patched);
+          return patched;
+        }
+
+        var head = document.head || document.documentElement;
+        if (head && !document.getElementById('mada-compat-base')) {
+          var base = document.createElement('style');
+          base.id = 'mada-compat-base';
+          base.textContent = 'html,body{background-color:#0A0C12;color:#F5F1E8;}a{color:inherit;text-decoration:none;}';
+          head.appendChild(base);
+        }
+
+        var styleTags = document.querySelectorAll('style');
+        for (var st = 0; st < styleTags.length; st++) {
+          var tag = styleTags[st];
+          if (tag.id === 'mada-compat-base' || tag.dataset.madaPatched) continue;
+          if (tag.textContent && (tag.textContent.indexOf('oklch(') !== -1 || (!supportsLayer && tag.textContent.indexOf('@layer') !== -1))) {
+            tag.dataset.madaPatched = '1';
+            tag.textContent = patchCssText(tag.textContent);
           }
         }
-        var firstLink = document.querySelector('a[href]');
-        if (firstLink && document.body) {
-          var aStyle = window.getComputedStyle(firstLink);
-          var bStyle = window.getComputedStyle(document.body);
-          var defaultBlueLink =
-            (aStyle.color === 'rgb(0, 0, 238)' || aStyle.color === 'rgb(85, 26, 139)') &&
-            (aStyle.textDecorationLine || '').indexOf('underline') !== -1;
-          var transparentBody =
-            bStyle.backgroundColor === 'rgba(0, 0, 0, 0)' || bStyle.backgroundColor === 'transparent';
-          if (defaultBlueLink && transparentBody && links.length > 0) {
-            return 'MISSING_CSS:unstyled_dom';
-          }
+
+        for (var j = 0; j < links.length; j++) {
+          (function(linkEl) {
+            if (!linkEl.href || linkEl.dataset.madaPolyfilled) return;
+            if (linkEl.href.indexOf(window.location.origin) !== 0) return;
+            linkEl.dataset.madaPolyfilled = '1';
+            fetch(linkEl.href).then(function(res) {
+              return res.ok ? res.text() : '';
+            }).then(function(css) {
+              if (!css || !head) return;
+              var s = document.createElement('style');
+              s.setAttribute('data-mada-polyfill', linkEl.href);
+              s.textContent = patchCssText(css);
+              head.appendChild(s);
+            }).catch(function() {});
+          })(links[j]);
         }
-        return 'OK';
+        return 'polyfilled';
       } catch (e) {
-        return 'OK';
+        return 'error:' + e;
       }
     })();
     """

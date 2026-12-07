@@ -75,38 +75,19 @@ class BrowserViewModel : ViewModel() {
       }
     }
 
-    // Safety fallback so a slow third-party script never traps the user indefinitely once rendered,
-    // while avoiding revealing an unstyled/incomplete page on slow mobile networks.
+    // Safety fallback so a slow third-party script never traps the user indefinitely on the intro.
     viewModelScope.launch {
       delay(12000L)
-      val current = _uiState.value
-      if (current.isIntroVisible && !current.isRetryingConnection && !current.hasLoadError) {
-        if (current.pageReadyAndCleaned || current.progress >= 90) {
-          _uiState.update { state ->
-            state.copy(
-              minAnimationCompleted = true,
-              pageReadyAndCleaned = true,
-              introStage = IntroStage.READY,
-              isIntroVisible = false,
-            )
-          }
+      _uiState.update { state ->
+        if (state.isIntroVisible && !state.isRetryingConnection && !state.hasLoadError) {
+          state.copy(
+            minAnimationCompleted = true,
+            pageReadyAndCleaned = true,
+            introStage = IntroStage.READY,
+            isIntroVisible = false,
+          )
         } else {
-          delay(6000L)
-          val latest = _uiState.value
-          if (latest.isIntroVisible && !latest.isRetryingConnection && !latest.hasLoadError) {
-            if (latest.pageReadyAndCleaned || latest.progress >= 90) {
-              _uiState.update {
-                it.copy(
-                  minAnimationCompleted = true,
-                  pageReadyAndCleaned = true,
-                  introStage = IntroStage.READY,
-                  isIntroVisible = false,
-                )
-              }
-            } else {
-              onMainFrameFailure(failedUrl = latest.currentUrl, rawDescription = "timeout")
-            }
-          }
+          state
         }
       }
     }

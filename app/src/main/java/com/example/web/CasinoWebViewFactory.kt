@@ -47,7 +47,6 @@ object CasinoWebViewFactory {
     webView.webViewClient =
       object : WebViewClient() {
         private var erroredInCurrentLoad = false
-        private var criticalAssetFailed = false
 
         override fun shouldOverrideUrlLoading(
           view: WebView,
@@ -66,7 +65,6 @@ object CasinoWebViewFactory {
           super.onPageStarted(view, url, favicon)
           if (url == "about:blank") return
           erroredInCurrentLoad = false
-          criticalAssetFailed = false
           viewModel.onPageStarted(url, view)
           injectArenaEnhancements(view, url)
         }
@@ -93,30 +91,7 @@ object CasinoWebViewFactory {
               return@evaluateJavascript
             }
 
-            if (criticalAssetFailed) {
-              erroredInCurrentLoad = true
-              view.clearCache(true)
-              view.loadUrl("about:blank")
-              viewModel.onMainFrameFailure(failedUrl = url, rawDescription = "critical_asset")
-              return@evaluateJavascript
-            }
-
-            if (WebConfig.isArenaUrl(url)) {
-              view.evaluateJavascript(WebConfig.STYLESHEET_HEALTH_SCRIPT) { cssResult ->
-                if (erroredInCurrentLoad) return@evaluateJavascript
-                val cssStatus = cssResult?.trim('"').orEmpty()
-                if (cssStatus.startsWith("MISSING_CSS:")) {
-                  erroredInCurrentLoad = true
-                  view.clearCache(true)
-                  view.loadUrl("about:blank")
-                  viewModel.onMainFrameFailure(failedUrl = url, rawDescription = cssStatus)
-                } else {
-                  finalizeHealthyPage(view, url, viewModel)
-                }
-              }
-            } else {
-              finalizeHealthyPage(view, url, viewModel)
-            }
+            finalizeHealthyPage(view, url, viewModel)
           }
         }
 
@@ -126,22 +101,15 @@ object CasinoWebViewFactory {
           errorResponse: WebResourceResponse,
         ) {
           super.onReceivedHttpError(view, request, errorResponse)
-          val url = request.url?.toString()
           if (request.isForMainFrame && WebConfig.isTransientHttpError(errorResponse.statusCode)) {
             erroredInCurrentLoad = true
             view.stopLoading()
             view.loadUrl("about:blank")
             viewModel.onMainFrameFailure(
-              failedUrl = url,
+              failedUrl = request.url?.toString(),
               statusCode = errorResponse.statusCode,
               rawDescription = errorResponse.reasonPhrase,
             )
-          } else if (
-            !request.isForMainFrame &&
-              errorResponse.statusCode >= 400 &&
-              WebConfig.isCriticalAssetUrl(url)
-          ) {
-            criticalAssetFailed = true
           }
         }
 
@@ -160,12 +128,6 @@ object CasinoWebViewFactory {
               failedUrl = url,
               rawDescription = desc,
             )
-          } else if (
-            !request.isForMainFrame &&
-              !isBenignCancellation(url, desc) &&
-              WebConfig.isCriticalAssetUrl(url)
-          ) {
-            criticalAssetFailed = true
           }
         }
 
@@ -474,6 +436,7 @@ object CasinoWebViewFactory {
   private fun injectArenaEnhancements(webView: WebView, url: String?) {
     if (WebConfig.isArenaUrl(url)) {
       webView.evaluateJavascript(WebConfig.RESPONSIVE_ADAPTATION_SCRIPT, null)
+      webView.evaluateJavascript(WebConfig.CSS_COMPAT_POLYFILL_SCRIPT, null)
     }
     webView.evaluateJavascript(WebConfig.LOVABLE_CLEANUP_SCRIPT, null)
   }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -366,6 +367,7 @@ private fun ConnectionErrorOverlay(
       ) {
         OutlinedButton(
           onClick = onHome,
+          contentPadding = PaddingValues(horizontal = 12.dp),
           modifier = Modifier.weight(1f).height(48.dp).testTag("home_after_error_button"),
         ) {
           Icon(
@@ -379,10 +381,13 @@ private fun ConnectionErrorOverlay(
             text = stringResource(R.string.action_home),
             color = WarmIvory,
             style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
           )
         }
         Button(
           onClick = onRetry,
+          contentPadding = PaddingValues(horizontal = 12.dp),
           colors =
             ButtonDefaults.buttonColors(
               containerColor = ChampagneGold,
@@ -399,6 +404,8 @@ private fun ConnectionErrorOverlay(
           Text(
             text = stringResource(R.string.action_retry),
             style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
           )
         }
       }
